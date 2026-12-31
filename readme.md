@@ -104,8 +104,8 @@ List<string> list = ["foo", "bar"];
 
 using RawAsyncLock rawLock = new(AcquisitionOrder.FIFO);
 
-// acquire the lock — returns a releaser that unlocks when disposed
-using (var releaser = await rawLock.AcquireAsync(cancellationToken))
+// acquire the lock — returns a handle that unlocks when disposed
+using (var handle = await rawLock.AcquireAsync(cancellationToken))
 {
     // access the shared resource while holding the lock
     // but nothing guarantees that other tasks won't also access that state
@@ -116,7 +116,7 @@ using (var releaser = await rawLock.AcquireAsync(cancellationToken))
 
 ## Safe disposal analyzer
 
-The package includes an analyzer rule that requires every `StateHandle<T>` to always be disposed of safely. State handles should always be acquired in a `using` statement/declaration or unconditionally transferred to a caller that takes ownership.
+The package includes an analyzer rule that requires every `StateHandle<T>` and `LockHandle` to always be disposed of safely. Handles should always be acquired in a `using` statement/declaration or unconditionally transferred to a caller that takes ownership.
 
 ```cs
 // allowed: `using` statement

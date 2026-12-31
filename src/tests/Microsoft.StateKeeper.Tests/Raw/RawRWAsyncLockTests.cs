@@ -422,8 +422,8 @@ public class RawRWAsyncLockTests
     {
         using var sut = new RawRWAsyncLock();
 
-        var acqired1 = sut.TryAcquireWriteLock(out IDisposable? releaser1);
-        var acqired2 = sut.TryAcquireWriteLock(out IDisposable? releaser2);
+        var acqired1 = sut.TryAcquireWriteLock(out LockHandle? releaser1);
+        var acqired2 = sut.TryAcquireWriteLock(out LockHandle? releaser2);
 
         Assert.IsTrue(acqired1, "should acquire write lock when available");
         Assert.IsNotNull(releaser1, "should return non-null releaser when write lock acquired");
@@ -438,14 +438,14 @@ public class RawRWAsyncLockTests
     {
         using var sut = new RawRWAsyncLock();
 
-        var acquired1 = sut.TryAcquireReadLock(out IDisposable? releaser1);
-        var acquired2 = sut.TryAcquireReadLock(out IDisposable? releaser2);
+        var acquired1 = sut.TryAcquireReadLock(out LockHandle? releaser1);
+        var acquired2 = sut.TryAcquireReadLock(out LockHandle? releaser2);
         Assert.IsTrue(acquired1, "should acquire read lock when available");
         Assert.IsNotNull(releaser1, "should return non-null releaser when read lock acquired");
         Assert.IsTrue(acquired2, "should acquire read lock when already held by another reader");
         Assert.IsNotNull(releaser2, "should return non-null releaser when read lock acquired by another reader");
 
-        var writeAcquired = sut.TryAcquireWriteLock(out IDisposable? writeReleaser);
+        var writeAcquired = sut.TryAcquireWriteLock(out LockHandle? writeReleaser);
         Assert.IsFalse(writeAcquired, "should not acquire write lock when read lock held");
         Assert.IsNull(writeReleaser, "should return null releaser when write lock not acquired");
         writeReleaser?.Dispose();
@@ -453,11 +453,11 @@ public class RawRWAsyncLockTests
         releaser1.Dispose();
         releaser2.Dispose();
 
-        var writeAcquired2 = sut.TryAcquireWriteLock(out IDisposable? writeReleaser2);
+        var writeAcquired2 = sut.TryAcquireWriteLock(out LockHandle? writeReleaser2);
         Assert.IsTrue(writeAcquired2, "should acquire write lock when read locks released");
         Assert.IsNotNull(writeReleaser2, "should return non-null releaser when write lock acquired");
 
-        var acquired3 = sut.TryAcquireReadLock(out IDisposable? releaser3);
+        var acquired3 = sut.TryAcquireReadLock(out LockHandle? releaser3);
         Assert.IsFalse(acquired3, "should not acquire read lock when write lock held");
         Assert.IsNull(releaser3, "should return null releaser when read lock not acquired");
         releaser3?.Dispose();
@@ -612,7 +612,7 @@ public class RawRWAsyncLockTests
         // no active writer, and the lock is in read-mode.
         try
         {
-            var acquired = sut.TryAcquireReadLock(out IDisposable? releaser);
+            var acquired = sut.TryAcquireReadLock(out LockHandle? releaser);
             Assert.IsTrue(acquired, "TryAcquireReadLock should succeed when all waiting writers are canceled");
             Assert.IsNotNull(releaser);
             releaser!.Dispose();
@@ -664,7 +664,7 @@ public class RawRWAsyncLockTests
     /// holder's release path, this helper's continuation runs synchronously inside that
     /// TrySetResult call. This is the scenario the following tests are designed to exercise.
     /// </summary>
-    private static async Task AcquireAndDisposeImmediatelyAsync(ValueTask<IDisposable> acquireTask, bool continueOnCapturedContext)
+    private static async Task AcquireAndDisposeImmediatelyAsync(ValueTask<LockHandle> acquireTask, bool continueOnCapturedContext)
     {
         var releaser = await acquireTask.ConfigureAwait(continueOnCapturedContext);
         releaser.Dispose();
@@ -685,7 +685,7 @@ public class RawRWAsyncLockTests
         w1.Dispose();
         await consumer;
 
-        Assert.IsTrue(sut.TryAcquireWriteLock(out IDisposable? w3),
+        Assert.IsTrue(sut.TryAcquireWriteLock(out LockHandle? w3),
             "lock should be free after writer-release transferred to an immediately-disposed writer");
         w3!.Dispose();
     }
@@ -705,7 +705,7 @@ public class RawRWAsyncLockTests
         r1.Dispose();
         await consumer;
 
-        Assert.IsTrue(sut.TryAcquireWriteLock(out IDisposable? w2),
+        Assert.IsTrue(sut.TryAcquireWriteLock(out LockHandle? w2),
             "lock should be free after reader-release transferred to an immediately-disposed writer");
         w2!.Dispose();
     }
@@ -727,7 +727,7 @@ public class RawRWAsyncLockTests
         await c1;
         await c2;
 
-        Assert.IsTrue(sut.TryAcquireWriteLock(out IDisposable? w2),
+        Assert.IsTrue(sut.TryAcquireWriteLock(out LockHandle? w2),
             "lock should be free after writer-release transferred to immediately-disposed readers");
         w2!.Dispose();
     }
@@ -759,7 +759,7 @@ public class RawRWAsyncLockTests
 
         r1.Dispose();
 
-        Assert.IsTrue(sut.TryAcquireWriteLock(out IDisposable? w2),
+        Assert.IsTrue(sut.TryAcquireWriteLock(out LockHandle? w2),
             "lock should be free after canceling a waiting writer that unblocked immediately-disposed readers");
         w2!.Dispose();
     }

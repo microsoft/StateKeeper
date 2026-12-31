@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using Microsoft.StateKeeper.Raw;
+
 namespace Microsoft.StateKeeper;
 
 /// <summary>
@@ -15,17 +17,17 @@ public sealed class StateHandle<TState> : IDisposable
     /// </summary>
     public TState State { get; }
 
-    private readonly IDisposable lockReleaser;
+    private readonly LockHandle lockHandle;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StateHandle{TState}"/> class.
     /// </summary>
     /// <param name="state">The state object to associate with this handle.</param>
-    /// <param name="lockReleaser">The disposable object that relinquishes access when disposed.</param>
-    internal StateHandle(TState state, IDisposable lockReleaser)
+    /// <param name="lockHandle">The handle that relinquishes access when disposed.</param>
+    internal StateHandle(TState state, LockHandle lockHandle)
     {
         this.State = state;
-        this.lockReleaser = lockReleaser;
+        this.lockHandle = lockHandle;
     }
 
     /// <summary>
@@ -33,7 +35,7 @@ public sealed class StateHandle<TState> : IDisposable
     /// </summary>
     public void Dispose()
     {
-        // lock releaser implementation is responsible for making sure Dispose is idempotent
-        this.lockReleaser.Dispose();
+        // LockHandle makes sure Dispose is idempotent
+        this.lockHandle.Dispose();
     }
 }

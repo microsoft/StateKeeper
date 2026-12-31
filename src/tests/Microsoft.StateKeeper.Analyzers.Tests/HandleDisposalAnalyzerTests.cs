@@ -4,7 +4,7 @@
 namespace Microsoft.StateKeeper.Analyzers.Tests;
 
 [TestClass]
-public sealed class StateHandleDisposalAnalyzerTests
+public sealed class HandleDisposalAnalyzerTests
 {
     private const string HarnessHeader = """
         #nullable enable
@@ -48,7 +48,7 @@ public sealed class StateHandleDisposalAnalyzerTests
 
     private static Task VerifyAsync(string memberCode, string? expectedMessageSubstring = null)
     {
-        return AnalyzerTestHarness.VerifyAsync<StateHandleDisposalAnalyzer>(
+        return AnalyzerTestHarness.VerifyAsync<HandleDisposalAnalyzer>(
             HarnessHeader + memberCode + "\n" + HarnessFooter,
             expectedMessageSubstring: expectedMessageSubstring);
     }
@@ -1166,7 +1166,7 @@ public sealed class StateHandleDisposalAnalyzerTests
     [TestMethod]
     public async Task PragmaSuppressionAndExplicitInterfaceImplementation_WorkAsExpected()
     {
-        await AnalyzerTestHarness.VerifyAsync<StateHandleDisposalAnalyzer>(
+        await AnalyzerTestHarness.VerifyAsync<HandleDisposalAnalyzer>(
             """
             #nullable enable
             using System.Collections.Generic;
@@ -1205,7 +1205,7 @@ public sealed class StateHandleDisposalAnalyzerTests
     [TestMethod]
     public async Task ConditionalDisposal_UsesOnlyTheCalledSignaturesAnnotation()
     {
-        await AnalyzerTestHarness.VerifyAsync<StateHandleDisposalAnalyzer>(
+        await AnalyzerTestHarness.VerifyAsync<HandleDisposalAnalyzer>(
             """
             using System.Diagnostics.CodeAnalysis;
             using Microsoft.StateKeeper;
@@ -1332,10 +1332,6 @@ public sealed class StateHandleDisposalAnalyzerTests
                         ? fast
                         : await this.asyncLock.AcquireAsync(ct);
                     h.State.Add("a");
-
-                    using var raw = new Microsoft.StateKeeper.Raw.RawAsyncLock();
-                    var releaser = await raw.AcquireAsync(ct);
-                    releaser.Dispose();
                 }
 
                 public StateHandle<List<string>>? StandaloneTryAcquireThenReturn()
@@ -1366,9 +1362,91 @@ public sealed class StateHandleDisposalAnalyzerTests
     }
 
     [TestMethod]
+    public async Task RawLockHandles_SafePatternsAreAllowed()
+    {
+        await VerifyAsync("""
+                private readonly Microsoft.StateKeeper.Raw.RawAsyncLock rawLock = new();
+                private readonly Microsoft.StateKeeper.Raw.RawRWAsyncLock rawRWLock = new();
+                private readonly Microsoft.StateKeeper.Raw.RawPriorityAsyncLock<int> rawPriorityLock = new();
+
+                public async Task Using(CancellationToken ct)
+                {
+                    using (await this.rawLock.AcquireAsync(ct))
+                    {
+                        DoWork();
+                    }
+
+                    using var writer = await this.rawRWLock.AcquireWriteLockAsync(ct).ConfigureAwait(false);
+                    using IDisposable priority = await this.rawPriorityLock.AcquireAsync(1, ct);
+                }
+
+                public void TryUsing()
+                {
+                    if (this.rawRWLock.TryAcquireReadLock(out var reader))
+                    {
+                        using (reader)
+                        {
+                            DoWork();
+                        }
+                    }
+
+                    if (!this.rawLock.TryAcquire(out var handle))
+                    {
+                        return;
+                    }
+
+                    using var _ = handle;
+                }
+
+                public ValueTask<Microsoft.StateKeeper.Raw.LockHandle> TransferTask(CancellationToken ct) => this.rawLock.AcquireAsync(ct);
+
+                public bool TransferOut([NotNullWhen(true)] out Microsoft.StateKeeper.Raw.LockHandle? handle) => this.rawLock.TryAcquire(out handle);
+            """);
+    }
+
+    [TestMethod]
+    public async Task RawLockHandles_UnsafePatternsReportDiagnostics()
+    {
+        await VerifyAsync("""
+                private readonly Microsoft.StateKeeper.Raw.RawAsyncLock rawLock = new();
+
+                public async Task ManualDispose(CancellationToken ct)
+                {
+                    var handle = {|SK01:await this.rawLock.AcquireAsync(ct)|};
+                    DoWork();
+                    handle.Dispose();
+                }
+
+                public void ManualTryDispose()
+                {
+                    if (this.rawLock.TryAcquire({|SK01:out var handle|}))
+                    {
+                        DoWork();
+                        handle.Dispose();
+                    }
+                }
+
+                public void DiscardedTask(CancellationToken ct)
+                {
+                    _ = {|SK01:this.rawLock.AcquireAsync(ct)|};
+                }
+
+                public async Task<IDisposable> TypeErasingReturn(CancellationToken ct)
+                {
+                    return {|SK01:await this.rawLock.AcquireAsync(ct)|};
+                }
+
+                public StateHandle<List<string>>? BothHandleTypes(out Microsoft.StateKeeper.Raw.LockHandle? raw)
+                {
+                    this.rawLock.TryAcquire({|SK01:out raw|});
+                    return {|SK01:this.AcquireSync()|};
+                }
+            """);
+    }
+    [TestMethod]
     public async Task CovariantOverrideErasingHandle_ReportsDiagnostic()
     {
-        await AnalyzerTestHarness.VerifyAsync<StateHandleDisposalAnalyzer>(
+        await AnalyzerTestHarness.VerifyAsync<HandleDisposalAnalyzer>(
             """
             #nullable enable
             using System.Collections.Generic;
@@ -1662,7 +1740,7 @@ public sealed class StateHandleDisposalAnalyzerTests
     [TestMethod]
     public async Task ExpressionTreeAcquisitions_AreIgnored()
     {
-        await AnalyzerTestHarness.VerifyAsync<StateHandleDisposalAnalyzer>(
+        await AnalyzerTestHarness.VerifyAsync<HandleDisposalAnalyzer>(
             """
             #nullable enable
             using System;
@@ -1699,7 +1777,7 @@ public sealed class StateHandleDisposalAnalyzerTests
     [TestMethod]
     public async Task UnawaitedTransfersAndDefaultDisposableStructs_RequireCleanupChecks()
     {
-        await AnalyzerTestHarness.VerifyAsync<StateHandleDisposalAnalyzer>(
+        await AnalyzerTestHarness.VerifyAsync<HandleDisposalAnalyzer>(
             """
             #nullable enable
             using System;
@@ -1774,7 +1852,7 @@ public sealed class StateHandleDisposalAnalyzerTests
     [TestMethod]
     public async Task WidenedTaskInitializer_ReportsOnlyTheFactory()
     {
-        await AnalyzerTestHarness.VerifyAsync<StateHandleDisposalAnalyzer>(
+        await AnalyzerTestHarness.VerifyAsync<HandleDisposalAnalyzer>(
             """
             using System.Threading.Tasks;
             using Microsoft.StateKeeper;
@@ -1789,7 +1867,7 @@ public sealed class StateHandleDisposalAnalyzerTests
     [TestMethod]
     public async Task TryWrappers_CannotTransferHandleOnFalse()
     {
-        await AnalyzerTestHarness.VerifyAsync<StateHandleDisposalAnalyzer>(
+        await AnalyzerTestHarness.VerifyAsync<HandleDisposalAnalyzer>(
             """
             using System.Diagnostics.CodeAnalysis;
             using Microsoft.StateKeeper;
@@ -1834,7 +1912,7 @@ public sealed class StateHandleDisposalAnalyzerTests
     [TestMethod]
     public async Task CompilationWithoutStateKeeperReference_IsNoOp()
     {
-        await AnalyzerTestHarness.VerifyAsync<StateHandleDisposalAnalyzer>(
+        await AnalyzerTestHarness.VerifyAsync<HandleDisposalAnalyzer>(
             """
             #nullable enable
             using System.Threading.Tasks;

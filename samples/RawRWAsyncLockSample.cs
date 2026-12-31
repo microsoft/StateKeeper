@@ -21,30 +21,30 @@ internal static class RawRWAsyncLockSample
         using RawRWAsyncLock rawRwLock = new(AcquisitionOrder.FIFO);
 
         // acquire exclusive write lock — readers and other writers have to wait
-        using (var releaser = await rawRwLock.AcquireWriteLockAsync(cancellationToken))
+        using (var handle = await rawRwLock.AcquireWriteLockAsync(cancellationToken))
         {
             list.Add("baz");
         }
 
         // acquire read lock — other readers can proceed concurrently, but writers have to wait
-        using (var releaser = await rawRwLock.AcquireReadLockAsync(cancellationToken))
+        using (var handle = await rawRwLock.AcquireReadLockAsync(cancellationToken))
         {
             string foo = list[0];
         }
 
         // try to acquire write lock without waiting
-        if (rawRwLock.TryAcquireWriteLock(out var tryWriteReleaser))
+        if (rawRwLock.TryAcquireWriteLock(out var tryWriteHandle))
         {
-            using (tryWriteReleaser)
+            using (tryWriteHandle)
             {
                 list.Add("qux");
             }
         }
 
         // try to acquire read lock without waiting
-        if (rawRwLock.TryAcquireReadLock(out var tryReadReleaser))
+        if (rawRwLock.TryAcquireReadLock(out var tryReadHandle))
         {
-            using (tryReadReleaser)
+            using (tryReadHandle)
             {
                 string bar = list[1];
             }

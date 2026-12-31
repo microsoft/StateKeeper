@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#pragma warning disable CA2000 // StateHandle takes ownership of the lock releaser
+#pragma warning disable CA2000 // StateHandle takes ownership of the lock handle
 
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.StateKeeper.Raw;
@@ -62,7 +62,7 @@ public sealed class RWAsyncLock<TMutableState, TReadOnlyState> : IDisposable whe
     /// Async slow path for <see cref="AcquireWriterAsync"/>. Separated to avoid allocating an async state machine
     /// when the lock is acquired synchronously (uncontested).
     /// </summary>
-    private async ValueTask<StateHandle<TMutableState>> AwaitAcquireWriter(ValueTask<IDisposable> task)
+    private async ValueTask<StateHandle<TMutableState>> AwaitAcquireWriter(ValueTask<LockHandle> task)
     {
         return new StateHandle<TMutableState>(this.mutableState, await task);
     }
@@ -90,7 +90,7 @@ public sealed class RWAsyncLock<TMutableState, TReadOnlyState> : IDisposable whe
     /// Async slow path for <see cref="AcquireReaderAsync"/>. Separated to avoid allocating an async state machine
     /// when the lock is acquired synchronously (uncontested).
     /// </summary>
-    private async ValueTask<StateHandle<TReadOnlyState>> AwaitAcquireReader(ValueTask<IDisposable> task)
+    private async ValueTask<StateHandle<TReadOnlyState>> AwaitAcquireReader(ValueTask<LockHandle> task)
     {
         // it is important that we are not calling ConfigureAwait(false) here.
         // for some use cases, it is important that the closure to get the read-only state
@@ -100,18 +100,18 @@ public sealed class RWAsyncLock<TMutableState, TReadOnlyState> : IDisposable whe
     }
 
     /// <summary>
-    /// Creates a reader handle from a lock releaser, disposing the releaser if <see cref="toReadOnlyState"/> throws.
+    /// Creates a reader handle from a lock handle, disposing the lock handle if <see cref="toReadOnlyState"/> throws.
     /// </summary>
-    private StateHandle<TReadOnlyState> CreateReaderHandle(IDisposable releaser)
+    private StateHandle<TReadOnlyState> CreateReaderHandle(LockHandle lockHandle)
     {
         try
         {
             var readOnlyState = this.toReadOnlyState(this.mutableState);
-            return new StateHandle<TReadOnlyState>(readOnlyState, releaser);
+            return new StateHandle<TReadOnlyState>(readOnlyState, lockHandle);
         }
         catch (Exception)
         {
-            releaser.Dispose();
+            lockHandle.Dispose();
             throw;
         }
     }
@@ -123,9 +123,9 @@ public sealed class RWAsyncLock<TMutableState, TReadOnlyState> : IDisposable whe
     /// <returns>true if access is acquired, false otherwise.</returns>
     public bool TryAcquireWriter([NotNullWhen(true)] out StateHandle<TMutableState>? handle)
     {
-        if (this.asyncReadersWriterLock.TryAcquireWriteLock(out var lockReleaser))
+        if (this.asyncReadersWriterLock.TryAcquireWriteLock(out var lockHandle))
         {
-            handle = new StateHandle<TMutableState>(this.mutableState, lockReleaser);
+            handle = new StateHandle<TMutableState>(this.mutableState, lockHandle);
             return true;
         }
         else
@@ -142,9 +142,9 @@ public sealed class RWAsyncLock<TMutableState, TReadOnlyState> : IDisposable whe
     /// <returns>true if access is acquired, false otherwise.</returns>
     public bool TryAcquireReader([NotNullWhen(true)] out StateHandle<TReadOnlyState>? handle)
     {
-        if (this.asyncReadersWriterLock.TryAcquireReadLock(out var lockReleaser))
+        if (this.asyncReadersWriterLock.TryAcquireReadLock(out var lockHandle))
         {
-            handle = this.CreateReaderHandle(lockReleaser);
+            handle = this.CreateReaderHandle(lockHandle);
             return true;
         }
         else

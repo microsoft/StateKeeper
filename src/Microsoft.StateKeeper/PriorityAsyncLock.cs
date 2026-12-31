@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#pragma warning disable CA2000 // StateHandle takes ownership of the lock releaser
+#pragma warning disable CA2000 // StateHandle takes ownership of the lock handle
 
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.StateKeeper.Raw;
@@ -62,7 +62,7 @@ public sealed class PriorityAsyncLock<TState, TWaiterPriority> : IDisposable whe
     /// Async slow path for <see cref="AcquireAsync"/>. Separated to avoid allocating an async state machine
     /// when the lock is acquired synchronously (uncontested).
     /// </summary>
-    private async ValueTask<StateHandle<TState>> AwaitAcquire(ValueTask<IDisposable> task)
+    private async ValueTask<StateHandle<TState>> AwaitAcquire(ValueTask<LockHandle> task)
     {
         return new StateHandle<TState>(this.state, await task);
     }
@@ -74,9 +74,9 @@ public sealed class PriorityAsyncLock<TState, TWaiterPriority> : IDisposable whe
     /// <returns>true if access is acquired, false otherwise.</returns>
     public bool TryAcquire([NotNullWhen(true)] out StateHandle<TState>? handle)
     {
-        if (this.asyncLock.TryAcquire(out var lockReleaser))
+        if (this.asyncLock.TryAcquire(out var lockHandle))
         {
-            handle = new StateHandle<TState>(this.state, lockReleaser);
+            handle = new StateHandle<TState>(this.state, lockHandle);
             return true;
         }
         else

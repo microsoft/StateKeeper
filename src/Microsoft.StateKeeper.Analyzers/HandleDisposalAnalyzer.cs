@@ -11,11 +11,11 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Microsoft.StateKeeper.Analyzers;
 
 /// <summary>
-/// Checks that each acquisition of a <c>StateHandle</c> leads directly to
+/// Checks that each acquisition of a <c>StateHandle</c> or <c>LockHandle</c> leads directly to
 /// a <c>using</c> or an ownership transfer. Subsequent uses of the handle are not tracked.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
+public sealed class HandleDisposalAnalyzer : DiagnosticAnalyzer
 {
     /// <summary>
     /// The diagnostic ID reported when an acquired handle is not safely disposed or transferred.
@@ -23,32 +23,32 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
     public const string DiagnosticId = "SK01";
 
     internal const string DefaultHandleMessage =
-        "StateHandle must be disposed with 'using' or directly transferred to the caller";
+        "Lock handle must be disposed with 'using' or directly transferred to the caller";
 
     internal const string TaskOfHandleMessage =
-        "Task producing a StateHandle must be directly awaited or returned to the caller";
+        "Task producing a lock handle must be directly awaited or returned to the caller";
 
     internal const string DelegateMessage =
-        "Delegates cannot return or expose a StateHandle";
+        "Delegates cannot return or expose a lock handle";
 
     internal const string MultipleOutputsMessage =
-        "Transfer only one StateHandle per method call, through either the return value or one 'out' parameter";
+        "Transfer only one lock handle per method call, through either the return value or one 'out' parameter";
 
     internal const string EnclosingCleanupTransferMessage =
-        "Do not transfer a StateHandle across an enclosing 'using', 'finally', or 'foreach' block";
+        "Do not transfer a lock handle across an enclosing 'using', 'finally', or 'foreach' block";
 
     internal const string UnannotatedTryMessage =
-        "Dispose 'out' StateHandle unconditionally with 'using', or annotate the 'out' parameter with [NotNullWhen(true)]";
+        "Dispose 'out' lock handle unconditionally with 'using', or annotate the 'out' parameter with [NotNullWhen(true)]";
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "StateHandle must be safely disposed or transferred",
+        title: "Lock handle must be safely disposed or transferred",
         messageFormat: "{0}",
         category: "Reliability",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         helpLinkUri: "https://github.com/microsoft/StateKeeper/blob/main/readme.md#safe-disposal-analyzer",
-        description: "Failing to dispose an acquired StateHandle leaves the underlying lock held permanently. Always wrap acquired handles in a 'using' statement/declaration, or transfer ownership directly via 'return' or an 'out' parameter without disposing the handle before returning it.");
+        description: "Failing to dispose an acquired lock handle leaves the lock held permanently. Always wrap acquired handles in a 'using' statement/declaration, or transfer ownership directly via 'return' or an 'out' parameter without disposing the handle before returning it.");
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Rule);
@@ -73,7 +73,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            // 1: Expressions producing StateHandle<T> or Task/ValueTask<StateHandle<T>>.
+            // 1: Expressions producing a handle or a Task/ValueTask of a handle.
             compilationContext.RegisterOperationAction(
                 opContext => AnalyzeValueProducingOperation(opContext, symbols),
                 OperationKind.Await,
@@ -81,7 +81,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
                 OperationKind.ObjectCreation,
                 OperationKind.PropertyReference);
 
-            // 2: 'out StateHandle<T>?' arguments (e.g. TryAcquire).
+            // 2: 'out' handle arguments (e.g. TryAcquire).
             compilationContext.RegisterOperationAction(
                 opContext => AnalyzeOutArgument(opContext, symbols),
                 OperationKind.Argument);
@@ -102,8 +102,8 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         var operation = context.Operation;
 
         // Cheap type filter first so unrelated operations do zero tree walking.
-        var isTaskOfHandle = symbols.IsTaskOfStateHandle(operation.Type);
-        var isHandle = !isTaskOfHandle && symbols.IsStateHandle(operation.Type);
+        var isTaskOfHandle = symbols.IsTaskOfHandle(operation.Type);
+        var isHandle = !isTaskOfHandle && symbols.IsHandle(operation.Type);
         if (!isTaskOfHandle && !isHandle)
         {
             return;
@@ -123,15 +123,15 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         }
 
         // Only treat Task/ValueTask.Result as an acquisition. Other properties
-        // of type StateHandle<T> may simply expose an existing handle.
-        if (operation is IPropertyReferenceOperation propRef && !symbols.IsTaskOfStateHandleResultProperty(propRef))
+        // of a handle type may simply expose an existing handle.
+        if (operation is IPropertyReferenceOperation propRef && !symbols.IsTaskOfHandleResultProperty(propRef))
         {
             return;
         }
 
         if (isTaskOfHandle)
         {
-            if (IsNullTaskOfStateHandleFactory(operation, symbols))
+            if (IsNullTaskOfHandleFactory(operation, symbols))
             {
                 return;
             }
@@ -161,8 +161,8 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         var current = operation;
         while (TryStepUpValueWrapper(
             current,
-            symbols.IsTaskOrNullableTaskOfStateHandle,
-            conv => IsSafeImplicitConversion(conv) && symbols.IsTaskOrNullableTaskOfStateHandle(conv.Type),
+            symbols.IsTaskOrNullableTaskOfHandle,
+            conv => IsSafeImplicitConversion(conv) && symbols.IsTaskOrNullableTaskOfHandle(conv.Type),
             out var next))
         {
             current = next;
@@ -176,7 +176,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
             awaitable = configure;
         }
 
-        if (awaitable.Parent is IAwaitOperation awaitOp && symbols.IsStateHandle(awaitOp.Type))
+        if (awaitable.Parent is IAwaitOperation awaitOp && symbols.IsHandle(awaitOp.Type))
         {
             failureMessage = string.Empty;
             return true;
@@ -189,7 +189,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
             return true;
         }
 
-        if (symbols.IsTaskOfStateHandle(current.Type) && current.Parent is IReturnOperation returnOp)
+        if (symbols.IsTaskOfHandle(current.Type) && current.Parent is IReturnOperation returnOp)
         {
             // Even non-throwing disposal can happen too early if acquisition is still pending.
             // For example, disposing a CancellationTokenSource disables its timeout.
@@ -222,7 +222,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // Remaining patterns require preserving StateHandle<T> (no type erasure to IDisposable/object).
+        // Remaining patterns require preserving the handle type (no type erasure to IDisposable/object).
         var current = UnwrapTransparentHandleAncestors(operation, symbols, allowIDisposable: false);
         var parent = current.Parent;
 
@@ -234,8 +234,8 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // 3. Wrapped directly in Task.FromResult / ValueTask.FromResult / new ValueTask<StateHandle<T>>(handle).
-        if (parent is IArgumentOperation arg && symbols.IsTaskOfStateHandleFromHandleFactory(arg))
+        // 3. Wrapped directly in Task.FromResult / ValueTask.FromResult / new ValueTask<THandle>(handle).
+        if (parent is IArgumentOperation arg && symbols.IsTaskOfHandleFromHandleFactory(arg))
         {
             return;
         }
@@ -245,7 +245,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
             && assignment.Value == current
             && assignment.Parent is IExpressionStatementOperation exprStmt
             && assignment.Target is IParameterReferenceOperation { Parameter.RefKind: RefKind.Out } paramRef
-            && symbols.IsStateHandle(paramRef.Parameter.Type)
+            && symbols.IsHandle(paramRef.Parameter.Type)
             && IsSafeOutParameterReturn(GetNextStatement(exprStmt), paramRef.Parameter, symbols, out failureMessage))
         {
             return;
@@ -266,14 +266,14 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
     }
 
     // -------------------------------------------------------------------------
-    // Entry point 2: 'out StateHandle<T>?' arguments (e.g. TryAcquire)
+    // Entry point 2: 'out' handle arguments (e.g. TryAcquire)
     // -------------------------------------------------------------------------
 
     private static void AnalyzeOutArgument(OperationAnalysisContext context, KnownSymbols symbols)
     {
         var argument = (IArgumentOperation)context.Operation;
         if (argument.Parameter?.RefKind != RefKind.Out
-            || !symbols.IsStateHandle(argument.Parameter.Type)
+            || !symbols.IsHandle(argument.Parameter.Type)
             || IsUnevaluated(argument, symbols))
         {
             return;
@@ -306,9 +306,9 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         var returnsBool = invocation.TargetMethod.ReturnType.SpecialType == SpecialType.System_Boolean;
         var hasTryContract = returnsBool && KnownSymbols.HasTryContractAttribute(argument.Parameter!);
 
-        // Direct forwarding to the enclosing method's own 'out StateHandle<T>' parameter: 'return lock.TryAcquire(out handle);'
+        // Direct forwarding to the enclosing method's own 'out' handle parameter: 'return lock.TryAcquire(out handle);'
         if (target is IParameterReferenceOperation { Parameter.RefKind: RefKind.Out } paramRef
-            && symbols.IsStateHandle(paramRef.Parameter.Type))
+            && symbols.IsHandle(paramRef.Parameter.Type))
         {
             if (GetOutTransferError(paramRef.Parameter, symbols) is { } error)
             {
@@ -434,7 +434,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
     }
 
     // -------------------------------------------------------------------------
-    // Entry point 3: Delegates producing or out-returning StateHandle<T>
+    // Entry point 3: Delegates producing or out-returning a handle
     // -------------------------------------------------------------------------
 
     private static void AnalyzeMethodGroup(OperationAnalysisContext context, KnownSymbols symbols)
@@ -456,10 +456,10 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
 
     private static int CountHandleOutputs(IMethodSymbol method, KnownSymbols symbols)
     {
-        var count = symbols.IsStateHandle(method.ReturnType) || symbols.IsTaskOfStateHandle(method.ReturnType) ? 1 : 0;
+        var count = symbols.IsHandle(method.ReturnType) || symbols.IsTaskOfHandle(method.ReturnType) ? 1 : 0;
         foreach (var parameter in method.Parameters)
         {
-            if (parameter.RefKind == RefKind.Out && symbols.IsStateHandle(parameter.Type))
+            if (parameter.RefKind == RefKind.Out && symbols.IsHandle(parameter.Type))
             {
                 count++;
             }
@@ -516,7 +516,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         // 'outParam = h; return true;'
         if (statement is IExpressionStatementOperation { Operation: ISimpleAssignmentOperation assignment }
             && assignment.Target is IParameterReferenceOperation { Parameter.RefKind: RefKind.Out } paramRef
-            && symbols.IsStateHandle(paramRef.Parameter.Type)
+            && symbols.IsHandle(paramRef.Parameter.Type)
             && IsReferenceToLocal(assignment.Value, local, symbols, allowIDisposable: false))
         {
             return IsSafeOutParameterReturn(GetNextStatement(statement), paramRef.Parameter, symbols, out failureMessage);
@@ -624,7 +624,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         // A covariant override can hide the handle from callers using the base method.
         for (var current = callable; current is not null; current = current.OverriddenMethod)
         {
-            if (!symbols.IsStateHandle(current.ReturnType) && !symbols.IsTaskOfStateHandle(current.ReturnType))
+            if (!symbols.IsHandle(current.ReturnType) && !symbols.IsTaskOfHandle(current.ReturnType))
             {
                 return false;
             }
@@ -669,7 +669,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         if (parameter.ContainingSymbol is not IMethodSymbol method || !CanTransferOwnership(method)
             || method.ReturnType.SpecialType != SpecialType.System_Boolean)
         {
-            return "Only boolean Try methods can transfer a StateHandle through an 'out' parameter";
+            return "Only boolean Try methods can transfer a lock handle through an 'out' parameter";
         }
 
         return CountHandleOutputs(method, symbols) > 1 ? MultipleOutputsMessage : null;
@@ -690,7 +690,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         if (statement is not IReturnOperation returnOp
             || returnOp.ReturnedValue?.ConstantValue is not { HasValue: true, Value: true })
         {
-            failureMessage = "Assigning an acquired StateHandle to an 'out' parameter must be followed by 'return true;'";
+            failureMessage = "Assigning an acquired lock handle to an 'out' parameter must be followed by 'return true;'";
             return false;
         }
 
@@ -867,7 +867,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
     {
         // A CancellationTokenSource subclass or a timer supplied by a TimeProvider can throw on disposal.
         return resource is not null && (resource.ConstantValue is { HasValue: true, Value: null }
-            || symbols.IsStateHandle(resource.Type)
+            || symbols.IsHandle(resource.Type)
             || (resource is IObjectCreationOperation { Arguments.Length: <= 1 } && symbols.IsCancellationTokenSource(resource.Type))
             || (resource is IInvocationOperation { TargetMethod.Name: "CreateLinkedTokenSource" } factory
                 && symbols.IsCancellationTokenSource(factory.TargetMethod.ContainingType)));
@@ -942,7 +942,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
 
         if (operation is IInvocationOperation invocation
             && invocation.Arguments.Length == 1
-            && symbols.IsTaskOfStateHandleFromHandleFactory(invocation.Arguments[0]))
+            && symbols.IsTaskOfHandleFromHandleFactory(invocation.Arguments[0]))
         {
             argumentValue = invocation.Arguments[0].Value;
             return true;
@@ -950,7 +950,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
 
         if (operation is IObjectCreationOperation creation
             && creation.Arguments.Length == 1
-            && symbols.IsTaskOfStateHandleFromHandleFactory(creation.Arguments[0]))
+            && symbols.IsTaskOfHandleFromHandleFactory(creation.Arguments[0]))
         {
             argumentValue = creation.Arguments[0].Value;
             return true;
@@ -960,10 +960,10 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static bool IsNullTaskOfStateHandleFactory(IOperation operation, KnownSymbols symbols)
+    private static bool IsNullTaskOfHandleFactory(IOperation operation, KnownSymbols symbols)
     {
         if (operation is IObjectCreationOperation { Arguments.Length: 0 } creation
-            && symbols.IsValueTaskOfStateHandle(creation.Type))
+            && symbols.IsValueTaskOfHandle(creation.Type))
         {
             return true;
         }
@@ -1063,7 +1063,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         if (invocation.TargetMethod.Name != "ConfigureAwait"
             || invocation.Arguments.Length != 1
             || invocation.TargetMethod.Parameters.Length != 1
-            || !symbols.IsTaskOfStateHandle(invocation.TargetMethod.ContainingType))
+            || !symbols.IsTaskOfHandle(invocation.TargetMethod.ContainingType))
         {
             return false;
         }
@@ -1098,7 +1098,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
 
         return conv.Conversion.IsIdentity
             || conv.Conversion.IsImplicit
-            || (allowIDisposable && symbols.IsStateHandle(conv.Operand.Type) && symbols.IsIDisposable(conv.Type));
+            || (allowIDisposable && symbols.IsHandle(conv.Operand.Type) && symbols.IsIDisposable(conv.Type));
     }
 
     private static bool IsSafeImplicitConversion(IConversionOperation conv)
@@ -1111,7 +1111,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
 
     private static bool IsAllowedHandleType(ITypeSymbol? type, KnownSymbols symbols, bool allowIDisposable)
     {
-        return symbols.IsStateHandle(type) || (allowIDisposable && symbols.IsIDisposable(type));
+        return symbols.IsHandle(type) || (allowIDisposable && symbols.IsIDisposable(type));
     }
 
     private static IOperation UnwrapSafeParenthesesAndImplicitConversions(IOperation operation)
@@ -1291,6 +1291,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
 
     private sealed class KnownSymbols(
         INamedTypeSymbol stateHandleType,
+        INamedTypeSymbol? lockHandleType,
         INamedTypeSymbol? iDisposableType,
         INamedTypeSymbol? cancellationTokenSourceType,
         INamedTypeSymbol? configureAwaitOptionsType,
@@ -1311,6 +1312,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
 
             return new KnownSymbols(
                 stateHandle,
+                compilation.GetTypeByMetadataName("Microsoft.StateKeeper.Raw.LockHandle"),
                 compilation.GetTypeByMetadataName("System.IDisposable"),
                 compilation.GetTypeByMetadataName("System.Threading.CancellationTokenSource"),
                 compilation.GetTypeByMetadataName("System.Threading.Tasks.ConfigureAwaitOptions"),
@@ -1340,10 +1342,11 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
             return false;
         }
 
-        public bool IsStateHandle(ITypeSymbol? type)
+        public bool IsHandle(ITypeSymbol? type)
         {
             return type is INamedTypeSymbol named
-                && SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, stateHandleType);
+                && (SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, stateHandleType)
+                    || SymbolEqualityComparer.Default.Equals(named, lockHandleType));
         }
 
         public bool IsIDisposable(ITypeSymbol? type)
@@ -1367,7 +1370,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         public bool IsNonAcquiringTaskFactory(IInvocationOperation invocation)
         {
             if (invocation.TargetMethod.Name is not ("FromCanceled" or "FromException")
-                || !this.IsTaskOfStateHandle(invocation.Type))
+                || !this.IsTaskOfHandle(invocation.Type))
             {
                 return false;
             }
@@ -1377,44 +1380,44 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
                 || (valueTaskType is not null && SymbolEqualityComparer.Default.Equals(containingType, valueTaskType));
         }
 
-        public bool IsTaskOfStateHandle(ITypeSymbol? type)
+        public bool IsTaskOfHandle(ITypeSymbol? type)
         {
-            return this.IsWrapperOfStateHandle(type, taskOfTType, valueTaskOfTType);
+            return this.IsWrapperOfHandle(type, taskOfTType, valueTaskOfTType);
         }
 
-        public bool IsValueTaskOfStateHandle(ITypeSymbol? type)
+        public bool IsValueTaskOfHandle(ITypeSymbol? type)
         {
-            return this.IsWrapperOfStateHandle(type, valueTaskOfTType, null);
+            return this.IsWrapperOfHandle(type, valueTaskOfTType, null);
         }
 
-        public bool IsTaskOrNullableTaskOfStateHandle(ITypeSymbol? type)
+        public bool IsTaskOrNullableTaskOfHandle(ITypeSymbol? type)
         {
-            return this.IsTaskOfStateHandle(type) || this.IsTaskOfStateHandle(this.UnwrapNullable(type));
+            return this.IsTaskOfHandle(type) || this.IsTaskOfHandle(this.UnwrapNullable(type));
         }
 
         public bool IsValueTaskAsTaskInvocation(IInvocationOperation invocation)
         {
             return invocation.TargetMethod.Name == "AsTask"
                 && invocation.Arguments.Length == 0
-                && this.IsValueTaskOfStateHandle(invocation.TargetMethod.ContainingType)
-                && this.IsTaskOfStateHandle(invocation.Type);
+                && this.IsValueTaskOfHandle(invocation.TargetMethod.ContainingType)
+                && this.IsTaskOfHandle(invocation.Type);
         }
 
-        public bool IsTaskOfStateHandleResultProperty(IPropertyReferenceOperation propRef)
+        public bool IsTaskOfHandleResultProperty(IPropertyReferenceOperation propRef)
         {
             return propRef.Property.Name == "Result"
-                && this.IsTaskOfStateHandle(propRef.Property.ContainingType)
-                && this.IsStateHandle(propRef.Type);
+                && this.IsTaskOfHandle(propRef.Property.ContainingType)
+                && this.IsHandle(propRef.Type);
         }
 
         /// <summary>
         /// Matches a completed task created from a handle via <c>Task.FromResult</c>,
         /// <c>ValueTask.FromResult</c>, or the <c>ValueTask</c> result constructor.
         /// </summary>
-        public bool IsTaskOfStateHandleFromHandleFactory(IArgumentOperation arg)
+        public bool IsTaskOfHandleFromHandleFactory(IArgumentOperation arg)
         {
-            if (this.IsSingleArgValueTaskOfStateHandleConstructor(arg)
-                && this.IsStateHandle(arg.Parameter!.Type))
+            if (this.IsSingleArgValueTaskOfHandleConstructor(arg)
+                && this.IsHandle(arg.Parameter!.Type))
             {
                 return true;
             }
@@ -1422,7 +1425,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
             if (arg.Parent is IInvocationOperation invocation
                 && invocation.Arguments.Length == 1
                 && invocation.TargetMethod.Name == "FromResult"
-                && this.IsTaskOfStateHandle(invocation.Type))
+                && this.IsTaskOfHandle(invocation.Type))
             {
                 var containingType = invocation.TargetMethod.ContainingType;
                 return (taskType is not null && SymbolEqualityComparer.Default.Equals(containingType, taskType))
@@ -1437,8 +1440,8 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
         /// </summary>
         public bool IsValueTaskFromTaskConstructor(IArgumentOperation arg)
         {
-            return this.IsSingleArgValueTaskOfStateHandleConstructor(arg)
-                && this.IsTaskOfStateHandle(arg.Parameter!.Type);
+            return this.IsSingleArgValueTaskOfHandleConstructor(arg)
+                && this.IsTaskOfHandle(arg.Parameter!.Type);
         }
 
         public static bool HasTryContractAttribute(IParameterSymbol parameter)
@@ -1472,14 +1475,14 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
             return false;
         }
 
-        private bool IsSingleArgValueTaskOfStateHandleConstructor(IArgumentOperation arg)
+        private bool IsSingleArgValueTaskOfHandleConstructor(IArgumentOperation arg)
         {
             return arg.Parent is IObjectCreationOperation { Arguments.Length: 1 } creation
                 && arg.Parameter is not null
-                && this.IsValueTaskOfStateHandle(creation.Type);
+                && this.IsValueTaskOfHandle(creation.Type);
         }
 
-        private bool IsWrapperOfStateHandle(ITypeSymbol? type, INamedTypeSymbol? def1, INamedTypeSymbol? def2)
+        private bool IsWrapperOfHandle(ITypeSymbol? type, INamedTypeSymbol? def1, INamedTypeSymbol? def2)
         {
             if (type is not INamedTypeSymbol named || named.TypeArguments.Length != 1)
             {
@@ -1490,7 +1493,7 @@ public sealed class StateHandleDisposalAnalyzer : DiagnosticAnalyzer
                 (def1 is not null && SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, def1))
                 || (def2 is not null && SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, def2));
 
-            return matchesDef && this.IsStateHandle(named.TypeArguments[0]);
+            return matchesDef && this.IsHandle(named.TypeArguments[0]);
         }
 
         private ITypeSymbol? UnwrapNullable(ITypeSymbol? type)

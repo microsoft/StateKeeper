@@ -296,7 +296,7 @@ public class RawPriorityAsyncLockTests
     /// holder's release path, this helper's continuation runs synchronously inside that
     /// TrySetResult call. This is the scenario the following tests are designed to exercise.
     /// </summary>
-    private static async Task AcquireAndDisposeImmediatelyAsync(ValueTask<IDisposable> acquireTask, bool continueOnCapturedContext)
+    private static async Task AcquireAndDisposeImmediatelyAsync(ValueTask<LockHandle> acquireTask, bool continueOnCapturedContext)
     {
         var releaser = await acquireTask.ConfigureAwait(continueOnCapturedContext);
         releaser.Dispose();
@@ -317,7 +317,7 @@ public class RawPriorityAsyncLockTests
         r1.Dispose();
         await consumer;
 
-        Assert.IsTrue(sut.TryAcquire(out IDisposable? r2),
+        Assert.IsTrue(sut.TryAcquire(out LockHandle? r2),
             "lock should be free after release transferred to an immediately-disposed waiter");
         r2!.Dispose();
     }
