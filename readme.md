@@ -143,7 +143,7 @@ bool TryAcquireWithLogging([NotNullWhen(true)] out StateHandle<YourState>? handl
     return asyncLock.TryAcquire(out handle);
 }
 
-// error SK01: if `Add` throws, the handle would never be released
+// error SK01: if `Add` throws, the handle would never be disposed and the lock would not be released
 var unsafeHandle = await asyncLock.AcquireAsync(cancellationToken);
 unsafeHandle.State.Add("baz");
 unsafeHandle.Dispose();
