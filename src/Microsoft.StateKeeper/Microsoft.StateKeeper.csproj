@@ -10,9 +10,6 @@
     <PackageId>Microsoft.StateKeeper</PackageId>
     <Title>Microsoft.StateKeeper</Title>
     <Description>Async synchronization tools for safely managing concurrent access to shared state.</Description>
-    <Authors>Microsoft</Authors>
-    <Company>Microsoft Corporation</Company>
-    <Copyright>© Microsoft Corporation. All rights reserved.</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>readme.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/microsoft/StateKeeper</PackageProjectUrl>
@@ -51,6 +48,19 @@
 
   <ItemGroup>
     <None Include="..\..\readme.md" Pack="true" PackagePath="\" />
+    <ProjectReference Include="..\Microsoft.StateKeeper.Analyzers\Microsoft.StateKeeper.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
+
+  <Target Name="PackAnalyzers" BeforeTargets="_GetPackageFiles">
+    <MSBuild Projects="..\Microsoft.StateKeeper.Analyzers\Microsoft.StateKeeper.Analyzers.csproj"
+             Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration)"
+             RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained">
+      <Output TaskParameter="TargetOutputs" ItemName="_AnalyzerTargetPath" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(_AnalyzerTargetPath)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    </ItemGroup>
+  </Target>
 
 </Project>

@@ -117,8 +117,8 @@ extends:
                   version: '$(packageVersion)'
 
               - ${{ if eq(parameters.publishPrivateNuGetPackages, true) }}:
-                # Sign the shipping assembly BEFORE packing so the signed
-                # binary ends up inside the .nupkg.
+                # Sign the shipping assemblies BEFORE packing so the signed
+                # binaries end up inside the .nupkg.
                 - task: onebranch.pipeline.signing@1
                   displayName: Sign Microsoft.StateKeeper assembly
                   inputs:
@@ -126,6 +126,14 @@ extends:
                     signing_profile: external_distribution
                     files_to_sign: '**/Microsoft.StateKeeper.dll'
                     search_root: '$(Build.SourcesDirectory)/src/Microsoft.StateKeeper/bin/Release'
+
+                - task: onebranch.pipeline.signing@1
+                  displayName: Sign Microsoft.StateKeeper.Analyzers assembly
+                  inputs:
+                    command: sign
+                    signing_profile: external_distribution
+                    files_to_sign: '**/Microsoft.StateKeeper.Analyzers.dll'
+                    search_root: '$(Build.SourcesDirectory)/src/Microsoft.StateKeeper.Analyzers/bin/Release'
 
                 - task: CmdLine@2
                   displayName: dotnet pack (Microsoft.StateKeeper)
