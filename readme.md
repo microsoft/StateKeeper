@@ -19,7 +19,7 @@ dotnet add package Microsoft.StateKeeper
 
 AsyncLock allows exclusive access to the protected state in either first-in-first-out or last-in-first-out order.
 
-Neglecting to dispose a handle means the lock will not be able to be acquired again, so this should always be avoided through a `using` statement or `finally` block.
+Neglecting to dispose a handle means the lock will not be able to be acquired again, so this should always be avoided through a `using` statement or declaration.
 
 ```cs
 // initialize with the mutable state to protect
@@ -104,8 +104,8 @@ List<string> list = ["foo", "bar"];
 
 using RawAsyncLock rawLock = new(AcquisitionOrder.FIFO);
 
-// acquire the lock — returns a releaser that unlocks when disposed
-using (var releaser = await rawLock.AcquireAsync(cancellationToken))
+// acquire the lock — returns a handle that unlocks when disposed
+using (var handle = await rawLock.AcquireAsync(cancellationToken))
 {
     // access the shared resource while holding the lock
     // but nothing guarantees that other tasks won't also access that state
@@ -113,6 +113,41 @@ using (var releaser = await rawLock.AcquireAsync(cancellationToken))
 }
 ```
 
+
+## Safe disposal analyzer
+
+The package includes an analyzer rule that requires every `StateHandle<T>` and `LockHandle` to always be disposed of safely. Handles should always be acquired in a `using` statement/declaration or unconditionally transferred to a caller that takes ownership.
+
+```cs
+// allowed: `using` statement
+using (var handle = await asyncLock.AcquireAsync(cancellationToken))
+{
+    handle.State.Add("baz");
+}
+
+// allowed: `using` declaration
+using var handle = await asyncLock.AcquireAsync(cancellationToken);
+handle.State.Add("baz");
+
+// allowed: return the handle directly so the caller is responsible for disposing it
+async Task<StateHandle<YourState>> AcquireWithLoggingAsync(CancellationToken cancellationToken)
+{
+    Console.WriteLine("Acquiring lock");
+    return await asyncLock.AcquireAsync(cancellationToken);
+}
+
+// allowed: pass the handle to the caller through an `out` parameter
+bool TryAcquireWithLogging([NotNullWhen(true)] out StateHandle<YourState>? handle)
+{
+    Console.WriteLine("Trying to acquire lock");
+    return asyncLock.TryAcquire(out handle);
+}
+
+// error SK01: if `Add` throws, the handle would never be disposed and the lock would not be released
+var unsafeHandle = await asyncLock.AcquireAsync(cancellationToken);
+unsafeHandle.State.Add("baz");
+unsafeHandle.Dispose();
+```
 
 ## Building
 

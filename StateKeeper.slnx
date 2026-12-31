@@ -4,8 +4,10 @@
   </Configurations>
   <Folder Name="/src/">
     <Project Path="src/Microsoft.StateKeeper/Microsoft.StateKeeper.csproj" />
+    <Project Path="src/Microsoft.StateKeeper.Analyzers/Microsoft.StateKeeper.Analyzers.csproj" />
   </Folder>
   <Folder Name="/src/tests/">
+    <Project Path="src/tests/Microsoft.StateKeeper.Analyzers.Tests/Microsoft.StateKeeper.Analyzers.Tests.csproj" />
     <Project Path="src/tests/Microsoft.StateKeeper.Tests.OrleansCompat/Microsoft.StateKeeper.Tests.OrleansCompat.csproj" />
     <Project Path="src/tests/Microsoft.StateKeeper.Tests/Microsoft.StateKeeper.Tests.csproj" />
   </Folder>

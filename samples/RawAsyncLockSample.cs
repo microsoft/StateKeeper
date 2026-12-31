@@ -18,8 +18,8 @@ internal static class RawAsyncLockSample
 
         using RawAsyncLock rawLock = new(AcquisitionOrder.FIFO);
 
-        // acquire the lock — returns a releaser that unlocks when disposed
-        using (var releaser = await rawLock.AcquireAsync(cancellationToken))
+        // acquire the lock — returns a handle that unlocks when disposed
+        using (var handle = await rawLock.AcquireAsync(cancellationToken))
         {
             // access the shared resource while holding the lock
             // but nothing guarantees that other tasks won't also access that state
@@ -27,9 +27,9 @@ internal static class RawAsyncLockSample
         }
 
         // try to acquire without waiting — returns false if the lock is held
-        if (rawLock.TryAcquire(out var tryReleaser))
+        if (rawLock.TryAcquire(out var tryHandle))
         {
-            using (tryReleaser)
+            using (tryHandle)
             {
                 list.Add("qux");
             }

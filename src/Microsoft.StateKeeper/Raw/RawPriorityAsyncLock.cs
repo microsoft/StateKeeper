@@ -14,7 +14,7 @@ namespace Microsoft.StateKeeper.Raw;
 /// <typeparam name="TWaiterPriority">Type of argument to determine priority of waiters</typeparam>
 public sealed class RawPriorityAsyncLock<TWaiterPriority> : IDisposable
 {
-    private readonly PriorityQueue<TaskCompletionSource<IDisposable>, TWaiterPriority> waiters;
+    private readonly PriorityQueue<TaskCompletionSource<LockHandle>, TWaiterPriority> waiters;
     private bool isLocked = false;
     private bool isDisposed = false;
 
@@ -25,7 +25,7 @@ public sealed class RawPriorityAsyncLock<TWaiterPriority> : IDisposable
     public RawPriorityAsyncLock(IComparer<TWaiterPriority> priorityComparer)
     {
         ArgumentNullException.ThrowIfNull(priorityComparer);
-        this.waiters = new PriorityQueue<TaskCompletionSource<IDisposable>, TWaiterPriority>(priorityComparer);
+        this.waiters = new PriorityQueue<TaskCompletionSource<LockHandle>, TWaiterPriority>(priorityComparer);
     }
 
     /// <summary>
@@ -43,10 +43,10 @@ public sealed class RawPriorityAsyncLock<TWaiterPriority> : IDisposable
     /// </remarks>
     /// <param name="waiterPriority">Information about the task that is acquiring the lock, used to calculate priority when there are multiple waiters.</param>
     /// <param name="cancellationToken">A token whose cancellation indicates lost interest in obtaining the lock.</param>
-    /// <returns>A releaser which releases the lock when disposed</returns>
+    /// <returns>A handle which releases the lock when disposed</returns>
     /// <exception cref="ObjectDisposedException">Thrown if the RawPriorityAsyncLock has been disposed before the lock is obtained</exception>
     /// <exception cref="OperationCanceledException">Thrown if the provided cancellation token is canceled before the lock is obtained</exception>
-    public ValueTask<IDisposable> AcquireAsync(TWaiterPriority waiterPriority, CancellationToken cancellationToken)
+    public ValueTask<LockHandle> AcquireAsync(TWaiterPriority waiterPriority, CancellationToken cancellationToken)
     {
         lock (this.waiters)
         {
@@ -54,22 +54,22 @@ public sealed class RawPriorityAsyncLock<TWaiterPriority> : IDisposable
 
             if (cancellationToken.IsCancellationRequested)
             {
-                return ValueTask.FromCanceled<IDisposable>(cancellationToken);
+                return ValueTask.FromCanceled<LockHandle>(cancellationToken);
             }
 
             if (this.isLocked)
             {
                 // RunContinuationsAsynchronously: prevents awaiter continuations from running synchronously
                 // inside TrySetResult while we hold the internal lock, which would risk reentrancy bugs and deadlocks.
-                TaskCompletionSource<IDisposable> taskCompletionSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource<LockHandle> taskCompletionSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 cancellationToken.Register(() => taskCompletionSource.TrySetCanceled());
                 this.waiters.Enqueue(taskCompletionSource, waiterPriority);
-                return new ValueTask<IDisposable>(taskCompletionSource.Task);
+                return new ValueTask<LockHandle>(taskCompletionSource.Task);
             }
             else
             {
                 this.isLocked = true;
-                return ValueTask.FromResult<IDisposable>(new Releaser(this));
+                return ValueTask.FromResult<LockHandle>(new Releaser(this));
             }
         }
     }
@@ -77,22 +77,22 @@ public sealed class RawPriorityAsyncLock<TWaiterPriority> : IDisposable
     /// <summary>
     /// Attempts to immediately acquire the lock without waiting.
     /// </summary>
-    /// <param name="releaser">releaser which releases the lock when disposed, or null if the lock is not acquired</param>
+    /// <param name="handle">handle which releases the lock when disposed, or null if the lock is not acquired</param>
     /// <returns>true if the lock is acquired, false otherwise</returns>
-    public bool TryAcquire([NotNullWhen(true)] out IDisposable? releaser)
+    public bool TryAcquire([NotNullWhen(true)] out LockHandle? handle)
     {
         lock (this.waiters)
         {
             ObjectDisposedException.ThrowIf(this.isDisposed, this);
             if (this.isLocked)
             {
-                releaser = null;
+                handle = null;
                 return false;
             }
             else
             {
                 this.isLocked = true;
-                releaser = new Releaser(this);
+                handle = new Releaser(this);
                 return true;
             }
         }
@@ -141,13 +141,9 @@ public sealed class RawPriorityAsyncLock<TWaiterPriority> : IDisposable
     /// <summary>
     /// An object whose disposal releases a held lock
     /// </summary>
-    private sealed class Releaser : IDisposable
+    private sealed class Releaser : LockHandle
     {
-        private const int DISPOSED = 1;
-        private const int NOT_DISPOSED = 0;
-
         private readonly RawPriorityAsyncLock<TWaiterPriority> asyncLock;
-        private int isDisposed = NOT_DISPOSED;
 
         /// <summary>
         /// Initializes a new Releaser for the specified lock
@@ -157,14 +153,9 @@ public sealed class RawPriorityAsyncLock<TWaiterPriority> : IDisposable
             this.asyncLock = asyncLock;
         }
 
-        public void Dispose()
+        private protected override void Release()
         {
-            // ensure the release can only make the lock release once
-            // even if the releaser was disposed multiple times
-            if (Interlocked.Exchange(ref this.isDisposed, DISPOSED) == NOT_DISPOSED)
-            {
-                this.asyncLock.Release();
-            }
+            this.asyncLock.Release();
         }
     }
 }

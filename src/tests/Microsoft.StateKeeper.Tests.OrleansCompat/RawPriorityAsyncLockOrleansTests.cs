@@ -186,7 +186,7 @@ public class RawPriorityAsyncLockOrleansTests
     /// holder's release path, this helper's continuation runs synchronously inside that
     /// TrySetResult call. This is the scenario the following test is designed to exercise.
     /// </summary>
-    private static async Task AcquireAndDisposeImmediatelyAsync(ValueTask<IDisposable> acquireTask)
+    private static async Task AcquireAndDisposeImmediatelyAsync(ValueTask<LockHandle> acquireTask)
     {
         var releaser = await acquireTask;
         releaser.Dispose();

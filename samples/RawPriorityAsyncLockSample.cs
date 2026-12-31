@@ -21,7 +21,7 @@ internal static class RawPriorityAsyncLockSample
 
         // acquire the lock with a given priority
         // when multiple tasks are waiting, they acquire in ascending order
-        using (var releaser = await rawPriorityLock.AcquireAsync(waiterPriority: 1, cancellationToken))
+        using (var handle = await rawPriorityLock.AcquireAsync(waiterPriority: 1, cancellationToken))
         {
             // access the shared resource while holding the lock
             // but nothing guarantees that other tasks won't also access that state
@@ -29,9 +29,9 @@ internal static class RawPriorityAsyncLockSample
         }
 
         // try to acquire without waiting — returns false if the lock is held
-        if (rawPriorityLock.TryAcquire(out var tryReleaser))
+        if (rawPriorityLock.TryAcquire(out var tryHandle))
         {
-            using (tryReleaser)
+            using (tryHandle)
             {
                 list.Add("qux");
             }

@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\src\Microsoft.StateKeeper\Microsoft.StateKeeper.csproj" />
+    <ProjectReference Include="..\src\Microsoft.StateKeeper.Analyzers\Microsoft.StateKeeper.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

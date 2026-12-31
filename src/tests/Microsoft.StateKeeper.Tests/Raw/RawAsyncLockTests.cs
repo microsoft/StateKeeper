@@ -19,7 +19,7 @@ public class RawAsyncLockTests
         using RawAsyncLock sut = new RawAsyncLock();
 
         tags.Enqueue("wait1");
-        IDisposable releaser1 = await sut.AcquireAsync(this.TestContext.CancellationToken);
+        LockHandle releaser1 = await sut.AcquireAsync(this.TestContext.CancellationToken);
 
         var otherUser = Task.Run(async () =>
         {
@@ -56,7 +56,7 @@ public class RawAsyncLockTests
         using RawAsyncLock sut = new RawAsyncLock();
 
         tags.Add("wait1");
-        IDisposable releaser1 = await sut.AcquireAsync(this.TestContext.CancellationToken);
+        LockHandle releaser1 = await sut.AcquireAsync(this.TestContext.CancellationToken);
 
         var user2 = Task.Run(async () =>
         {
@@ -109,7 +109,7 @@ public class RawAsyncLockTests
         using RawAsyncLock sut = new RawAsyncLock(acquisitionOrder: AcquisitionOrder.LIFO);
 
         tags.Add("wait1");
-        IDisposable releaser1 = await sut.AcquireAsync(this.TestContext.CancellationToken);
+        LockHandle releaser1 = await sut.AcquireAsync(this.TestContext.CancellationToken);
 
         var user2 = Task.Run(async () =>
         {
@@ -197,7 +197,7 @@ public class RawAsyncLockTests
         using RawAsyncLock sut = new RawAsyncLock(acquisitionOrder: AcquisitionOrder.LIFO);
 
         // if token is already canceled, attempts to acquire the lock are canceled immediately
-        ValueTask<IDisposable> immediatelyCanceledWaiter = sut.AcquireAsync(new CancellationToken(canceled: true));
+        ValueTask<LockHandle> immediatelyCanceledWaiter = sut.AcquireAsync(new CancellationToken(canceled: true));
         Assert.IsTrue(immediatelyCanceledWaiter.IsCanceled);
 
         // create canceled waiter while lock is held
@@ -221,10 +221,10 @@ public class RawAsyncLockTests
         using RawAsyncLock sut = new RawAsyncLock(acquisitionOrder: AcquisitionOrder.LIFO);
 
         // lock once
-        IDisposable releaser1 = await sut.AcquireAsync(this.TestContext.CancellationToken);
+        LockHandle releaser1 = await sut.AcquireAsync(this.TestContext.CancellationToken);
 
         // if token is already canceled, attempts to acquire the lock are canceled immediately
-        Task<IDisposable> immediatelyCanceledWaiter = sut.AcquireAsync(new CancellationToken(canceled: true)).AsTask();
+        Task<LockHandle> immediatelyCanceledWaiter = sut.AcquireAsync(new CancellationToken(canceled: true)).AsTask();
         Assert.IsTrue(immediatelyCanceledWaiter.IsCanceled);
 
         // if a waiter is canceled before the lock is released, an exception is immediately thrown to the waiting task,
@@ -288,7 +288,7 @@ public class RawAsyncLockTests
     /// holder's release path, this helper's continuation runs synchronously inside that
     /// TrySetResult call. This is the scenario the following tests are designed to exercise.
     /// </summary>
-    private static async Task AcquireAndDisposeImmediatelyAsync(ValueTask<IDisposable> acquireTask, bool continueOnCapturedContext)
+    private static async Task AcquireAndDisposeImmediatelyAsync(ValueTask<LockHandle> acquireTask, bool continueOnCapturedContext)
     {
         var releaser = await acquireTask.ConfigureAwait(continueOnCapturedContext);
         releaser.Dispose();
@@ -309,7 +309,7 @@ public class RawAsyncLockTests
         r1.Dispose();
         await consumer;
 
-        Assert.IsTrue(sut.TryAcquire(out IDisposable? r2),
+        Assert.IsTrue(sut.TryAcquire(out LockHandle? r2),
             "lock should be free after release transferred to an immediately-disposed waiter");
         r2!.Dispose();
     }

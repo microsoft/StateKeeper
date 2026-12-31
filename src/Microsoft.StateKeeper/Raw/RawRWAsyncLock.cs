@@ -15,8 +15,8 @@ public sealed class RawRWAsyncLock : IDisposable
 {
     private readonly object syncObject = new();
 
-    private readonly LinkedList<TaskCompletionSource<IDisposable>> WriteWaiters = new();
-    private readonly LinkedList<TaskCompletionSource<IDisposable>> ReadWaiters = new();
+    private readonly LinkedList<TaskCompletionSource<LockHandle>> WriteWaiters = new();
+    private readonly LinkedList<TaskCompletionSource<LockHandle>> ReadWaiters = new();
 
     private int activeReaders = 0;
     private bool activeWriter = false;
@@ -40,29 +40,29 @@ public sealed class RawRWAsyncLock : IDisposable
     /// The write lock can only be acquired once at a time, so attempting to acquire while already holding the lock will result in a deadlock.
     /// </remarks>
     /// <param name="cancellationToken">A token whose cancellation indicates lost interest in obtaining the lock.</param>
-    /// <returns>A releaser which releases the lock when disposed</returns>
+    /// <returns>A handle which releases the lock when disposed</returns>
     /// <exception cref="ObjectDisposedException">Thrown if the RawRWAsyncLock has been disposed before the lock is obtained</exception>
     /// <exception cref="OperationCanceledException">Thrown if the provided cancellation token is canceled before the lock is obtained</exception>
-    public ValueTask<IDisposable> AcquireWriteLockAsync(CancellationToken cancellationToken)
+    public ValueTask<LockHandle> AcquireWriteLockAsync(CancellationToken cancellationToken)
     {
         lock (this.syncObject)
         {
             ObjectDisposedException.ThrowIf(this.isDisposed, this);
             if (cancellationToken.IsCancellationRequested)
             {
-                return ValueTask.FromCanceled<IDisposable>(cancellationToken);
+                return ValueTask.FromCanceled<LockHandle>(cancellationToken);
             }
 
             if (this.activeReaders == 0 && !this.activeWriter)
             {
                 this.activeWriter = true;
-                return new ValueTask<IDisposable>(new Releaser(this, isWriterLock: true));
+                return new ValueTask<LockHandle>(new Releaser(this, isWriterLock: true));
             }
             else
             {
                 // RunContinuationsAsynchronously: prevents awaiter continuations from running synchronously
                 // inside TrySetResult while we hold the internal lock, which would risk reentrancy bugs and deadlocks.
-                TaskCompletionSource<IDisposable> taskCompletionSource = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource<LockHandle> taskCompletionSource = new TaskCompletionSource<LockHandle>(TaskCreationOptions.RunContinuationsAsynchronously);
                 cancellationToken.Register(() =>
                 {
                     lock (this.syncObject)
@@ -98,7 +98,7 @@ public sealed class RawRWAsyncLock : IDisposable
                     this.WriteWaiters.AddFirst(taskCompletionSource);
                 }
 
-                return new ValueTask<IDisposable>(taskCompletionSource.Task);
+                return new ValueTask<LockHandle>(taskCompletionSource.Task);
             }
         }
     }
@@ -111,17 +111,17 @@ public sealed class RawRWAsyncLock : IDisposable
     /// if there are waiting writers.
     /// </remarks>
     /// <param name="cancellationToken">A token whose cancellation indicates lost interest in obtaining the lock.</param>
-    /// <returns>A releaser which releases the lock when disposed</returns>
+    /// <returns>A handle which releases the lock when disposed</returns>
     /// <exception cref="ObjectDisposedException">Thrown if the RawRWAsyncLock has been disposed before the lock is obtained</exception>
     /// <exception cref="OperationCanceledException">Thrown if the provided cancellation token is canceled before the lock is obtained</exception>
-    public ValueTask<IDisposable> AcquireReadLockAsync(CancellationToken cancellationToken)
+    public ValueTask<LockHandle> AcquireReadLockAsync(CancellationToken cancellationToken)
     {
         lock (this.syncObject)
         {
             ObjectDisposedException.ThrowIf(this.isDisposed, this);
             if (cancellationToken.IsCancellationRequested)
             {
-                return ValueTask.FromCanceled<IDisposable>(cancellationToken);
+                return ValueTask.FromCanceled<LockHandle>(cancellationToken);
             }
 
             // Although canceled writers lingering in WriteWaiters could cause this check
@@ -138,16 +138,16 @@ public sealed class RawRWAsyncLock : IDisposable
             if (!this.activeWriter && this.WriteWaiters.All(w => w.Task.IsCanceled))
             {
                 this.activeReaders++;
-                return new ValueTask<IDisposable>(new Releaser(this, isWriterLock: false));
+                return new ValueTask<LockHandle>(new Releaser(this, isWriterLock: false));
             }
             else
             {
                 // RunContinuationsAsynchronously: prevents awaiter continuations from running synchronously
                 // inside TrySetResult while we hold the internal lock, which would risk reentrancy bugs and deadlocks.
-                TaskCompletionSource<IDisposable> taskCompletionSource = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource<LockHandle> taskCompletionSource = new TaskCompletionSource<LockHandle>(TaskCreationOptions.RunContinuationsAsynchronously);
                 cancellationToken.Register(() => taskCompletionSource.TrySetCanceled());
                 this.ReadWaiters.AddLast(taskCompletionSource);
-                return new ValueTask<IDisposable>(taskCompletionSource.Task);
+                return new ValueTask<LockHandle>(taskCompletionSource.Task);
             }
         }
     }
@@ -155,9 +155,9 @@ public sealed class RawRWAsyncLock : IDisposable
     /// <summary>
     /// Attempts to immediately acquire the write lock without waiting.
     /// </summary>
-    /// <param name="releaser">releaser which releases the lock when disposed, or null if the lock is not acquired</param>
+    /// <param name="handle">handle which releases the lock when disposed, or null if the lock is not acquired</param>
     /// <returns>true if the lock is acquired, false otherwise</returns>
-    public bool TryAcquireWriteLock([NotNullWhen(true)] out IDisposable? releaser)
+    public bool TryAcquireWriteLock([NotNullWhen(true)] out LockHandle? handle)
     {
         lock (this.syncObject)
         {
@@ -165,12 +165,12 @@ public sealed class RawRWAsyncLock : IDisposable
             if (this.activeReaders == 0 && !this.activeWriter)
             {
                 this.activeWriter = true;
-                releaser = new Releaser(this, isWriterLock: true);
+                handle = new Releaser(this, isWriterLock: true);
                 return true;
             }
             else
             {
-                releaser = null;
+                handle = null;
                 return false;
             }
         }
@@ -179,9 +179,9 @@ public sealed class RawRWAsyncLock : IDisposable
     /// <summary>
     /// Attempts to immediately acquire a read lock without waiting.
     /// </summary>
-    /// <param name="releaser">releaser which releases the lock when disposed, or null if the lock is not acquired</param>
+    /// <param name="handle">handle which releases the lock when disposed, or null if the lock is not acquired</param>
     /// <returns>true if the lock is acquired, false otherwise</returns>
-    public bool TryAcquireReadLock([NotNullWhen(true)] out IDisposable? releaser)
+    public bool TryAcquireReadLock([NotNullWhen(true)] out LockHandle? handle)
     {
         lock (this.syncObject)
         {
@@ -196,12 +196,12 @@ public sealed class RawRWAsyncLock : IDisposable
             if (!this.activeWriter && this.WriteWaiters.All(w => w.Task.IsCanceled))
             {
                 this.activeReaders++;
-                releaser = new Releaser(this, isWriterLock: false);
+                handle = new Releaser(this, isWriterLock: false);
                 return true;
             }
             else
             {
-                releaser = null;
+                handle = null;
                 return false;
             }
         }
@@ -311,14 +311,10 @@ public sealed class RawRWAsyncLock : IDisposable
     /// <summary>
     /// An object whose disposal releases a held lock
     /// </summary>
-    private sealed class Releaser : IDisposable
+    private sealed class Releaser : LockHandle
     {
-        private const int DISPOSED = 1;
-        private const int NOT_DISPOSED = 0;
-
         private readonly RawRWAsyncLock RawRWAsyncLock;
         private readonly bool isWriterLock;
-        private int isDisposed = NOT_DISPOSED;
 
         internal Releaser(RawRWAsyncLock RawRWAsyncLock, bool isWriterLock)
         {
@@ -326,20 +322,15 @@ public sealed class RawRWAsyncLock : IDisposable
             this.isWriterLock = isWriterLock;
         }
 
-        public void Dispose()
+        private protected override void Release()
         {
-            // ensure the release can only make the lock release once
-            // even if the releaser was disposed multiple times
-            if (Interlocked.Exchange(ref this.isDisposed, DISPOSED) == NOT_DISPOSED)
+            if (this.isWriterLock)
             {
-                if (this.isWriterLock)
-                {
-                    this.RawRWAsyncLock.ReleaseWriterLock();
-                }
-                else
-                {
-                    this.RawRWAsyncLock.ReleaseReaderLock();
-                }
+                this.RawRWAsyncLock.ReleaseWriterLock();
+            }
+            else
+            {
+                this.RawRWAsyncLock.ReleaseReaderLock();
             }
         }
     }
