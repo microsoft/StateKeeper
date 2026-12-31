@@ -44,7 +44,7 @@ public sealed class HandleDisposalAnalyzer : DiagnosticAnalyzer
         id: DiagnosticId,
         title: "Lock handle must be safely disposed or transferred",
         messageFormat: "{0}",
-        category: "Reliability",
+        category: "StateKeeper",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         helpLinkUri: "https://github.com/microsoft/StateKeeper/blob/main/readme.md#safe-disposal-analyzer",
